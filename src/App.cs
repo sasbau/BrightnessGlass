@@ -554,9 +554,22 @@ class TrayApp : ApplicationContext
         if (!ids.SetEquals(knownOutputs)) { knownOutputs = ids; ScheduleRescans("outputs changed"); return; }
         if (Interlocked.Exchange(ref healthBusy, 1) == 1) return;
         var monitors = ctl.Displays.OfType<Monitor>().ToList();
+        var known = new HashSet<string>(ctl.Displays.Where(d => d.DeviceId != null).Select(d => d.DeviceId), StringComparer.OrdinalIgnoreCase);
         ThreadPool.QueueUserWorkItem(_ =>
         {
-            try { foreach (var m in monitors) m.Heal(); }
+            try
+            {
+                foreach (var m in monitors) m.Heal();
+                // a connected monitor that did not answer DDC/CI at the last scan (slow dock, still
+                // waking up) would otherwise stay missing until the next display change
+                var late = Monitor.EnumerateDdc(id => id == null || known.Contains(id));
+                if (late.Count > 0)
+                {
+                    Log.Write("answering now: {0}", Describe(late.Cast<Display>().ToList()));
+                    Display.Release(late);
+                    ui.Post(__ => Rescan(), null);
+                }
+            }
             finally { Interlocked.Exchange(ref healthBusy, 0); }
         });
     }

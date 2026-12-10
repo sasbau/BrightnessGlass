@@ -35,10 +35,15 @@ jobs:
           name: BrightnessGlass-${{ steps.build.outputs.version }}
           path: dist/*
 
+      - name: Release notes from CHANGELOG.md
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: ./tools/release-notes.ps1 -Tag '${{ github.ref_name }}' -Out obj/release-notes.md
+
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           name: BrightnessGlass ${{ steps.build.outputs.version }}
           files: dist/*
-          generate_release_notes: true
+          body_path: obj/release-notes.md

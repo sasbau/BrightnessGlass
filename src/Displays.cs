@@ -86,7 +86,8 @@ abstract class Display
         var all = new List<Display>();
         var panel = LaptopPanel.TryCreate();
         if (panel != null) all.Add(panel);
-        all.AddRange(Monitor.EnumerateDdc());
+        string panelId = panel == null ? null : panel.DeviceId;
+        all.AddRange(Monitor.EnumerateDdc(id => panelId != null && string.Equals(id, panelId, StringComparison.OrdinalIgnoreCase)));
         var ordered = Arrange(all);
 
         // identical models: number them in arrangement order, so "#1" is the leftmost
@@ -270,15 +271,17 @@ class Monitor : Display
         lock (ddcLock)
         {
             if (released) return false;
-            // DDC/CI is flaky on some monitors; retry a few times like most tools do.
-            for (int i = 0; i < 3; i++)
+            // DDC/CI is flaky on some monitors, and behind a DisplayLink dock a monitor may need
+            // several attempts before it answers; retry with a growing pause (up to ~1.5 s in all).
+            int pause = 50;
+            for (int i = 0; i < 6; i++)
             {
                 uint cur, max;
                 if (Native.GetVCPFeatureAndVCPFeatureReply(Handle, VcpBrightness, IntPtr.Zero, out cur, out max) && max > 0)
                 {
                     Current = cur; Max = max; return true;
                 }
-                Thread.Sleep(40);
+                if (i < 5) { Thread.Sleep(pause); pause = Math.Min(pause * 2, 400); }
             }
             return false;
         }
@@ -301,7 +304,8 @@ class Monitor : Display
 
     // ---- enumeration ------------------------------------------------------
 
-    public static List<Monitor> EnumerateDdc()
+    // skip: device ids not to probe (the laptop panel, monitors already known)
+    public static List<Monitor> EnumerateDdc(Func<string, bool> skip)
     {
         var all = new List<Monitor>();
         Native.EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (hMon, hdc, rc, data) =>
@@ -318,6 +322,7 @@ class Monitor : Display
             {
                 var m = new Monitor { Handle = phys[i].hPhysicalMonitor };
                 m.DeviceId = DeviceInterface(info.szDevice, i);
+                if (skip != null && skip(m.DeviceId)) { Native.DestroyPhysicalMonitor(m.Handle); continue; }
                 m.Name = FriendlyName(m.DeviceId) ?? phys[i].szPhysicalMonitorDescription;
                 var r = info.rcMonitor;
                 m.Bounds = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);

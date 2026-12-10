@@ -1,0 +1,32 @@
+# Keeps the text of existing GitHub releases in step with CHANGELOG.md.
+# New releases get their notes from the build workflow; this one updates releases
+# that already exist when their section in CHANGELOG.md changes.
+name: release notes
+
+on:
+  push:
+    branches: [main]
+    paths: [CHANGELOG.md]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Update release notes
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tags = gh release list --limit 100 --json tagName --jq '.[].tagName'
+          foreach ($tag in $tags) {
+              ./tools/release-notes.ps1 -Tag $tag -Out "obj/notes-$tag.md"
+              if ($LASTEXITCODE -ne 0) { Write-Host "skipping $tag"; continue }
+              gh release edit $tag --notes-file "obj/notes-$tag.md"
+              if ($LASTEXITCODE -ne 0) { throw "updating $tag failed" }
+          }
